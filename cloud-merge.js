@@ -4,18 +4,37 @@ const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x));
 const canonical=x=>x===undefined?'undefined':x===null||typeof x!=='object'?JSON.stringify(x):Array.isArray(x)?'['+x.map(canonical).join(',')+']':'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
 const eq=(a,b)=>canonical(a)===canonical(b);
 const clean=s=>{let x=clone(s);delete x._cloud;return x};
-function merge(base,local,remote){
-  const conflicts=[];
-  function pick(b,l,r,path){if(eq(l,r))return clone(l);if(eq(l,b))return clone(r);if(eq(r,b))return clone(l);conflicts.push(path);return clone(l)}
+function merge(base,local,remote,choices={}){
+  const conflicts=[],recoveries=[];
+  function pick(b,l,r,path){if(eq(l,r))return clone(l);if(eq(l,b))return clone(r);if(eq(r,b))return clone(l);if(choices[path]==='local')return clone(l);if(choices[path]==='remote')return clone(r);conflicts.push(path);return clone(l)}
   function mapMerge(b,l,r,path,picker=pick){let out=Object.create(null);for(let k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){let v=picker(b[k],l[k],r[k],path+'/'+k);if(v!==undefined)out[k]=v}return out}
   function indexed(xs){return Object.fromEntries(xs.map(x=>[x.id,x]))}
-  function units(s){let m=Object.create(null);for(let r of s.records){let k=r.session?'session:'+r.session:'record:'+r.id;(m[k]??={records:[]}).records.push(r)}for(let t of s.timers){let k='session:'+t.id;(m[k]??={records:[]}).timer=t}for(let v of Object.values(m))v.records.sort((a,b)=>a.id.localeCompare(b.id));return m}
+  function discardSession(t){let ids=new Set((t.records||[]).map(r=>r.session));return t.kind==='discard'&&ids.size===1&&[...ids][0]?[...ids][0]:null}
+  function units(s){let m=Object.create(null);for(let r of s.records){let k=r.session?'session:'+r.session:'record:'+r.id;(m[k]??={records:[]}).records.push(r)}for(let t of s.timers){let k='session:'+t.id;(m[k]??={records:[]}).timer=t}for(let t of s.trash||[]){let session=discardSession(t);if(session)(m['session:'+session]??={records:[]}).discards??=[];if(session)m['session:'+session].discards.push(t)}for(let v of Object.values(m)){v.records.sort((a,b)=>a.id.localeCompare(b.id));if(v.discards)v.discards.sort((a,b)=>a.id.localeCompare(b.id))}return m}
+  const completed=u=>u&&!u.timer&&u.records.length&&!u.discards?.length;
+  const isDiscarded=u=>u&&!u.timer&&!u.records.length&&u.discards?.length===1;
+  const running=u=>u?.timer&&!u.records.length&&!u.discards?.length;
+  const ordered=xs=>xs.slice().sort((a,b)=>a.start-b.start||a.end-b.end||a.id.localeCompare(b.id));
+  function prefix(a,b){a=ordered(a);b=ordered(b);return a.length>0&&a.length===b.length&&a.every((x,i)=>{let y=b[i];return ['start','role','activity','note','session','source','participation','attentionShare'].every(k=>eq(x[k],y[k]))&&(i===a.length-1?x.end<=y.end:x.end===y.end)})}
+  function archive(path,winner,loser,reason){let key=path.split('/').pop().replace(':','-')+'-'+reason+'-'+(loser.discards?.[0]?.id||loser.records?.[0]?.id||loser.timer?.id||'unknown');recoveries.push({id:key,reason,path,winner:clone(winner),loser:clone(loser)});return clone(winner)}
+  function taskPick(b,l,r,path){if(eq(l,r))return pick(b,l,r,path);if(path.startsWith('任务/流水/session:')){
+    for(let [x,y] of [[l,r],[r,l]]){
+      if(completed(x)&&isDiscarded(y)&&prefix(x.records,y.discards[0].records)&&Math.max(...x.records.map(z=>z.created||Infinity))<=y.discards[0].at)return archive(path,x,y,'completed-before-stale-discard');
+      if((!b||running(b))&&!eq(l,b)&&!eq(r,b)&&(completed(x)||isDiscarded(x))&&running(y))return archive(path,x,y,'terminal-over-running');
+      if((!b||running(b))&&!eq(l,b)&&!eq(r,b)&&completed(x)&&completed(y)&&prefix(x.records,y.records)&&Math.max(...x.records.map(z=>z.created||Infinity))<=Math.min(...y.records.map(z=>z.created||0)))return archive(path,x,y,'duplicate-stop');
+    }
+  }return pick(b,l,r,path)}
   let out=clean(local);for(let k of ['activities','templates','outputs','metrics'])out[k]=Object.values(mapMerge(indexed(base[k]),indexed(local[k]),indexed(remote[k]),k));
-  if(base.trash||local.trash||remote.trash)out.trash=Object.values(mapMerge(indexed(base.trash||[]),indexed(local.trash||[]),indexed(remote.trash||[]),'回收站'));
-  let u=Object.values(mapMerge(units(base),units(local),units(remote),'任务/流水'));out.records=u.flatMap(x=>x.records).sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));out.timers=u.filter(x=>x.timer).map(x=>x.timer);
+  let otherTrash=s=>(s.trash||[]).filter(t=>!discardSession(t));
+  out.trash=Object.values(mapMerge(indexed(otherTrash(base)),indexed(otherTrash(local)),indexed(otherTrash(remote)),'回收站'));
+  let u=Object.values(mapMerge(units(base),units(local),units(remote),'任务/流水',taskPick));out.records=u.flatMap(x=>x.records).sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));out.timers=u.filter(x=>x.timer).map(x=>x.timer);out.trash.push(...u.flatMap(x=>x.discards||[]));
+  let logs=Object.values(mapMerge(indexed(base.syncArchive||[]),indexed(local.syncArchive||[]),indexed(remote.syncArchive||[]),'同步修复档案'));for(let a of recoveries)if(!logs.some(x=>x.id===a.id))logs.push(a);if(logs.length)out.syncArchive=logs.sort((a,b)=>a.id.localeCompare(b.id));else delete out.syncArchive;
   let bs=base.settings||{},ls=local.settings||{},rs=remote.settings||{};let {lastNotes:b={},lastRoles:br={},...bo}=bs,{lastNotes:l={},lastRoles:lr={},...lo}=ls,{lastNotes:r={},lastRoles:rr={},...ro}=rs;
-  out.settings=mapMerge(bo,lo,ro,'settings');out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',(b,l,r,p)=>{if(!l||!r||eq(l,r)||eq(l,b)||eq(r,b))return pick(b,l,r,p);if(l.at!==r.at)return clone(l.at>r.at?l:r);return pick(b,l,r,p)});
-  if(Object.keys(br).length||Object.keys(lr).length||Object.keys(rr).length)out.settings.lastRoles=mapMerge(br,lr,rr,'lastRoles',(b,l,r,p)=>{if(!l||!r||eq(l,r)||eq(l,b)||eq(r,b))return pick(b,l,r,p);if(l.at!==r.at)return clone(l.at>r.at?l:r);return pick(b,l,r,p)});
+  const discardedIds=new Set(out.trash.filter(t=>t.kind==='discard').flatMap(t=>t.records.map(r=>r.session)));
+  const liveIds=new Set([...out.records.map(r=>r.session||r.id),...out.timers.map(t=>t.id)]);
+  function hint(b,l,r){let vals=[l,r].filter(v=>v&&(!discardedIds.has(v.session)||liveIds.has(v.session)));if(!vals.length)return undefined;if(vals.length===1)return clone(vals[0]);return clone(vals.sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0)||canonical(a).localeCompare(canonical(b)))[0])}
+  out.settings=mapMerge(bo,lo,ro,'settings');out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',hint);
+  if(Object.keys(br).length||Object.keys(lr).length||Object.keys(rr).length)out.settings.lastRoles=mapMerge(br,lr,rr,'lastRoles',hint);
   // Simultaneous independent starts may both claim main. Preserve their historical roles; the existing analysis resolves overlap by latest start.
   // Activities referenced by other entities must not disappear.
   let ids=new Set(out.activities.map(a=>a.id));for(let r of [...out.records,...out.timers,...out.templates,...out.outputs])if(!ids.has(r.activity))conflicts.push('活动引用缺失/'+r.activity);
