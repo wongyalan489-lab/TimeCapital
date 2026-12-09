@@ -29,11 +29,14 @@ function merge(base,local,remote,choices={}){
   out.trash=Object.values(mapMerge(indexed(otherTrash(base)),indexed(otherTrash(local)),indexed(otherTrash(remote)),'回收站'));
   let u=Object.values(mapMerge(units(base),units(local),units(remote),'任务/流水',taskPick));out.records=u.flatMap(x=>x.records).sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));out.timers=u.filter(x=>x.timer).map(x=>x.timer);out.trash.push(...u.flatMap(x=>x.discards||[]));
   let logs=Object.values(mapMerge(indexed(base.syncArchive||[]),indexed(local.syncArchive||[]),indexed(remote.syncArchive||[]),'同步修复档案'));for(let a of recoveries)if(!logs.some(x=>x.id===a.id))logs.push(a);if(logs.length)out.syncArchive=logs.sort((a,b)=>a.id.localeCompare(b.id));else delete out.syncArchive;
-  let bs=base.settings||{},ls=local.settings||{},rs=remote.settings||{};let {lastNotes:b={},lastRoles:br={},...bo}=bs,{lastNotes:l={},lastRoles:lr={},...lo}=ls,{lastNotes:r={},lastRoles:rr={},...ro}=rs;
+  let bs=base.settings||{},ls=local.settings||{},rs=remote.settings||{};let {lastNotes:b={},lastRoles:br={},todos:bt,...bo}=bs,{lastNotes:l={},lastRoles:lr={},todos:lt,...lo}=ls,{lastNotes:r={},lastRoles:rr={},todos:rt,...ro}=rs;
   const discardedIds=new Set(out.trash.filter(t=>t.kind==='discard').flatMap(t=>t.records.map(r=>r.session)));
   const liveIds=new Set([...out.records.map(r=>r.session||r.id),...out.timers.map(t=>t.id)]);
   function hint(b,l,r){let vals=[l,r].filter(v=>v&&(!discardedIds.has(v.session)||liveIds.has(v.session)));if(!vals.length)return undefined;if(vals.length===1)return clone(vals[0]);return clone(vals.sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0)||canonical(a).localeCompare(canonical(b)))[0])}
-  out.settings=mapMerge(bo,lo,ro,'settings');out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',hint);
+  // Each todo has its own identity; disjoint field edits (e.g. completion vs moving) merge independently.
+  // Deletion is a reversible tombstone, not removal from the list. Truly competing changes use the existing conflict protection.
+  function todoPick(b,l,r,path){if(eq(l,r)||eq(l,b)||eq(r,b)||!b||!l||!r)return pick(b,l,r,path);let item={};for(let k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){let v=k==='updatedAt'?Math.max(b[k]||0,l[k]||0,r[k]||0):pick(b[k],l[k],r[k],path+'/'+k);if(v!==undefined)item[k]=v}return item}
+  out.settings=mapMerge(bo,lo,ro,'settings');if(bt!==undefined||lt!==undefined||rt!==undefined)out.settings.todos=Object.values(mapMerge(indexed(bt||[]),indexed(lt||[]),indexed(rt||[]),'待办',todoPick)).sort((a,b)=>a.id.localeCompare(b.id));out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',hint);
   if(Object.keys(br).length||Object.keys(lr).length||Object.keys(rr).length)out.settings.lastRoles=mapMerge(br,lr,rr,'lastRoles',hint);
   // Simultaneous independent starts may both claim main. Preserve their historical roles; the existing analysis resolves overlap by latest start.
   // Activities referenced by other entities must not disappear.
