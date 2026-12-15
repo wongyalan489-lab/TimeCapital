@@ -35,9 +35,31 @@ function merge(base,local,remote,choices={}){
   function hint(b,l,r){let vals=[l,r].filter(v=>v&&(!discardedIds.has(v.session)||liveIds.has(v.session)));if(!vals.length)return undefined;if(vals.length===1)return clone(vals[0]);return clone(vals.sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0)||canonical(a).localeCompare(canonical(b)))[0])}
   // Each todo has its own identity; disjoint field edits (e.g. completion vs moving) merge independently.
   // Deletion is a reversible tombstone, not removal from the list. Truly competing changes use the existing conflict protection.
-  function todoPick(b,l,r,path){if(eq(l,r)||eq(l,b)||eq(r,b)||!b||!l||!r)return pick(b,l,r,path);let item={};for(let k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){let v=k==='updatedAt'?Math.max(b[k]||0,l[k]||0,r[k]||0):pick(b[k],l[k],r[k],path+'/'+k);if(v!==undefined)item[k]=v}return item}
+  function todoPick(b,l,r,path){if(eq(l,r)||eq(l,b)||eq(r,b)||!b||!l||!r)return pick(b,l,r,path);let item={};for(let k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){let v=(k==='updatedAt'||(k==='at'&&path.startsWith('tcLinks/')))?Math.max(b[k]||0,l[k]||0,r[k]||0):pick(b[k],l[k],r[k],path+'/'+k);if(v!==undefined)item[k]=v}return item}
+  for(let k of ['tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){delete bo[k];delete lo[k];delete ro[k]}
   out.settings=mapMerge(bo,lo,ro,'settings');if(bt!==undefined||lt!==undefined||rt!==undefined)out.settings.todos=Object.values(mapMerge(indexed(bt||[]),indexed(lt||[]),indexed(rt||[]),'待办',todoPick)).sort((a,b)=>a.id.localeCompare(b.id));out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',hint);
   if(Object.keys(br).length||Object.keys(lr).length||Object.keys(rr).length)out.settings.lastRoles=mapMerge(br,lr,rr,'lastRoles',hint);
+  // Keep per-item changes independent and do not let a stale feed lock time sync.
+  for(let key of ['tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){
+    if(![bs,ls,rs].some(v=>v[key]!==undefined))continue;
+    let latest=(b,l,r,path)=>{
+      if(eq(l,r)||eq(l,b)||eq(r,b))return pick(b,l,r,path);
+      if(!l||!r)return undefined;
+      return clone(l.at===r.at?(canonical(l)>canonical(r)?l:r):(l.at>r.at?l:r))
+    };
+    let rows=Object.values(mapMerge(indexed(bs[key]||[]),indexed(ls[key]||[]),indexed(rs[key]||[]),key,key==='tcDigest'||key==='tcBriefs'?latest:todoPick));
+    rows.sort((a,b)=>a.id.localeCompare(b.id));
+    if(key==='tcBriefs')rows=rows.sort((a,b)=>b.at-a.at).slice(0,30);
+    out.settings[key]=rows;
+  }
+  const labels=new Set((out.settings.tcTags||[]).map(t=>t.id));
+  for(let x of out.settings.tcLinks||[])x.tags=x.tags.filter(k=>labels.has(k));
+  if(out.settings.tcDigest){
+    const topics=new Map((out.settings.tcTopics||[]).filter(x=>x.enabled).map(x=>[x.id,x.query]));
+    let bytes=0;
+    out.settings.tcDigest=out.settings.tcDigest.filter(x=>['free','sale','epic'].includes(x.id)||topics.get(x.id)===x.query)
+      .sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).filter(x=>{const n=new TextEncoder().encode(JSON.stringify(x)).length;if(bytes+n>24576)return false;bytes+=n;return true});
+  }
   // Simultaneous independent starts may both claim main. Preserve their historical roles; the existing analysis resolves overlap by latest start.
   // Activities referenced by other entities must not disappear.
   let ids=new Set(out.activities.map(a=>a.id));for(let r of [...out.records,...out.timers,...out.templates,...out.outputs])if(!ids.has(r.activity))conflicts.push('活动引用缺失/'+r.activity);

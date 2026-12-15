@@ -1,0 +1,51 @@
+#storageFault{padding:10px 20px;color:#ffc8b4;background:#492e28;line-height:1.6}
+#newsBadge{color:#142021;background:#7cdabd;border-radius:12px;font-size:11px;font-weight:bold;padding:1px 5px;margin-left:5px}
+.life{--mint:#8bdcc4;line-height:1.55;overflow-wrap:anywhere}
+.life h2,.life h3{margin:0}
+.life a{color:var(--mint);text-decoration:none}
+.life a:hover{text-decoration:underline}
+.life :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.life .lifetop{margin:2px 0 14px}
+.life button{font-size:14px}
+.life .chip{border-radius:18px;padding:5px 13px;max-width:100%;overflow-wrap:anywhere}
+.life .on small{color:#b8e7dc}
+.life .filters{margin:12px 0 18px}
+#linkSearch{width:100%;background-color:#18212a;padding:12px 14px;font-size:16px}
+.life .sites,.life .stories{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:12px;margin-bottom:15px}
+.life .stories{grid-template-columns:repeat(auto-fill,minmax(min(100%,355px),1fr))}
+.life .site,.life .story{margin:0}
+.life .site{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:9px;padding:14px}
+.life .site:hover{border-color:#4b736d}
+.life .siteMain{display:flex;align-items:center;gap:12px;min-width:0;color:var(--text)}
+.life .siteMain:hover{text-decoration:none;color:var(--mint)}
+.life .siteText{min-width:0}
+.life .siteText>*{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.life .siteText strong{font-size:16px}
+.life .monogram{width:40px;height:40px;border-radius:10px;background:#223e3d;color:var(--mint);font-size:20px;display:grid;place-items:center;flex:none;font-weight:600}
+.life .site:nth-child(3n+2) .monogram{color:#b7cfff;background:#2a3a54}
+.life .site:nth-child(3n) .monogram{color:#dfc2fd;background:#433454}
+.life .tag,.life .site>button{background:none;border:0;color:var(--muted);padding:4px 0;max-width:100%}
+.life .tag{color:var(--mint);font-size:13px}
+.life .site>button{align-self:start;padding:6px}
+.life .tag:hover,.life .site>button:hover{color:white}
+.life .siteNote,.life .site>.row{grid-column:1/-1;font-size:13px;color:#c0ced9}
+.life .site>.row:empty{display:none}
+.life .empty{text-align:center;padding:52px 16px}
+.life.shade{position:fixed;inset:0;background:#060b11ad;z-index:8;display:grid;place-items:center;padding:12px}
+.life form{display:grid;gap:13px;width:min(470px,100%);max-height:92vh;overflow:auto;margin:0;box-shadow:0 16px 64px #0006;padding:20px}
+.life form label{display:grid;gap:5px;color:#b6c8d6;font-size:13px;min-width:0}
+.life form textarea,.life form label:not(.lc) input{width:100%;font-size:16px}
+.life form .lc{display:flex;align-items:center;color:var(--text)}
+.life form .lc input{accent-color:var(--mint);width:16px;height:16px;flex:none}
+.life .sourcebar{padding:12px 15px;margin-bottom:18px}
+.life .sourcebar>.row{margin-bottom:4px}
+.life .sourcebar a{margin-right:10px}
+.life .story{display:flex;flex-direction:column;gap:9px;align-items:stretch}
+.life .story h3 a{font-size:17px;color:var(--text)}
+.life .story h3 svg{vertical-align:middle;color:var(--mint)}
+.life .story .actions{margin-top:auto;padding-top:8px;font-size:13px;gap:15px}
+.life .story .direct{padding:5px 10px;color:#a4e3d1;border:1px solid #39675e;background:#1a3534;border-radius:6px}
+.life summary{cursor:pointer;color:#b7cfe4}
+.life .fresh{display:inline-block;width:7px;height:7px;background:var(--mint);border-radius:100%;margin-right:6px}
+.life .gold{color:#f0c483;font-size:13px}
+@media(max-width:600px){nav{padding:9px 12px;gap:5px}nav button{font-size:14px;padding:7px 9px}header{padding:10px 12px}.life form{padding:15px}.life .story .actions{gap:10px}.life .lifetop button{padding:7px 9px}.life .sites,.life .stories{gap:9px}}
