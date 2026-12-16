@@ -49,3 +49,36 @@
 .life .fresh{display:inline-block;width:7px;height:7px;background:var(--mint);border-radius:100%;margin-right:6px}
 .life .gold{color:#f0c483;font-size:13px}
 @media(max-width:600px){nav{padding:9px 12px;gap:5px}nav button{font-size:14px;padding:7px 9px}header{padding:10px 12px}.life form{padding:15px}.life .story .actions{gap:10px}.life .lifetop button{padding:7px 9px}.life .sites,.life .stories{gap:9px}}
+
+#nav button,[data-grip]{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
+.sorting{opacity:.28;border-style:dashed}
+.history summary,.life summary{cursor:pointer}
+.history[open] summary{margin-bottom:15px}
+.history h3{color:#a9cbca;margin:18px 0 6px}
+.history .past{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:7px 0}
+.past div{flex:1;overflow-wrap:anywhere;white-space:pre-wrap}
+.history button,.past button{font-size:13px;padding:5px 8px}
+.past button{background:none;border:0;color:var(--accent)}
+.past button:last-child{color:var(--muted)}
+.life .workspace{background:linear-gradient(110deg,#192d32,#17212b);margin:0 0 15px}
+.workspace>.row{margin-bottom:10px}
+.setGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,243px),1fr));gap:10px}
+.setGrid article{display:flex;align-items:center;background:#21313c;border:1px solid #354a58;border-radius:9px;min-width:0}
+.setGrid button{border:none;background:none;min-width:0}
+.setGrid article:hover{border-color:var(--accent)}
+.life .setMain{display:flex;gap:11px;align-items:center;flex:1;text-align:left;padding:12px}
+.setMain span{font-size:23px}
+.setMain small,.setRow small{display:block;margin-top:2px}
+.setMain div,.setRow div{min-width:0;overflow-wrap:anywhere}
+.life form.wideSet{width:min(600px,100%);gap:10px}
+.picks{max-height:180px;overflow:auto;padding:6px}
+.picks label{padding:4px}
+.setRow{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:6px;background:#18212a;font-size:13px}
+.setRow div{flex:1}
+.setRow small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-size:12px}
+.setRow button{padding:5px 9px;font-size:18px}
+.setRow input{accent-color:#70c7b0}
+.life .monogram img:not([hidden]){width:40px;height:40px;padding:5px;border-radius:10px;object-fit:contain;background:#f7fafb}
+.life .wideSet .row>div{min-width:0}
+.life.shade form{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content}
+@media(max-width:600px){.life .workspace{padding:10px}.life .setMain{padding:9px}.history .past{gap:4px}.past button{padding:4px}.history .row{gap:5px}}

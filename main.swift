@@ -3,6 +3,11 @@ import WebKit
 import Carbon
 import SQLite3
 
+final class FeedRedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
 final class MiniPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -155,12 +160,103 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     func call(_ f:String,_ args:[Any]){guard let data=try? JSONSerialization.data(withJSONObject:args),let string=String(data:data,encoding:.utf8)else{return};web.evaluateJavaScript("window.\(f)(...\(string))",completionHandler:nil)}
     func alert(_ title:String,_ msg:String){let a=NSAlert();a.messageText=title;a.informativeText=msg;a.runModal()}
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){guard message.frameInfo.isMainFrame,let d=message.body as? [String:Any],let type=d["type"] as? String else{return};switch type{case "load":do{guard canWrite else{throw dbError()};let old=try readState();call("tcLoad",[old as Any? ?? NSNull()])}catch{canWrite=false;call("tcLoad",["invalid"]);alert("读取数据失败",error.localizedDescription)}
-    case "save":if let s=d["json"] as? String{do{try writeState(s)}catch{call("tcError",["保存失败：\(error.localizedDescription)。请立即导出 JSON。"]);status.button?.toolTip="数据保存失败，请导出备份"}}
+    case "save":if let s=d["json"] as? String{do{try writeState(s);call("tcSaved",[])}catch{call("tcError",["保存失败：\(error.localizedDescription)。请立即导出 JSON。"]);status.button?.toolTip="数据保存失败，请导出备份"}}
+    case "tcWindows":launchSets(d)
+    case "lifeOpen":
+        guard let raw=d["url"] as? String, let u=URL(string:raw),
+              let scheme=u.scheme?.lowercased(), ["https","http"].contains(scheme),
+              u.host != nil, u.user==nil, u.password==nil else { return }
+        if !NSWorkspace.shared.open(u){call("tcError",["无法打开该链接"])}
+    case "lifeFeed":lifeFeed(d)
     case "cloudHTTP":cloudHTTP(d)
     case "state":receiveState(d)
     case "mini":panel.orderFrontRegardless()
     case "export":guard let name=d["name"] as? String,let b64=d["base64"] as? String,let data=Data(base64Encoded:b64)else{return};let p=NSSavePanel();p.nameFieldStringValue=name;p.canCreateDirectories=true;p.beginSheetModal(for:main){r in if r == .OK,let url=p.url{do{try data.write(to:url,options:.atomic);self.call("tcError",["已导出 "+url.lastPathComponent])}catch{self.alert("导出失败",error.localizedDescription)}}}
     default:break}}
+    // Fetch only public feeds. No Supabase token, cookies or private app data.
+    // The script is constant. URL strings travel as Apple event parameters, never as executable source.
+    func launchSets(_ message:[String:Any]) {
+        guard let groups=message["windows"] as? [[String:Any]], !groups.isEmpty else {call("tcLaunchDone",["集合为空"]);return}
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.google.Chrome") != nil else {
+            call("tcLaunchDone",["未安装 Google Chrome，可在集合详情逐条访问。"]);return
+        }
+        let payload=NSAppleEventDescriptor.list()
+        for (index,group) in groups.enumerated(){
+            guard let urls=group["urls"] as? [String], let selected=group["active"] as? Int, selected>0, selected<=urls.count else {call("tcLaunchDone",["请检查集合中的默认页"]);return}
+            let pages=NSAppleEventDescriptor.list()
+            for (i,raw) in urls.enumerated(){
+                guard let u=URL(string:raw), let scheme=u.scheme?.lowercased(), ["https","http"].contains(scheme),
+                      u.host != nil, u.user==nil, u.password==nil else {call("tcLaunchDone",["集合中含无效网址，未打开"]);return}
+                pages.insert(NSAppleEventDescriptor(string:u.absoluteString),at:i+1)
+            }
+            let pair=NSAppleEventDescriptor.list()
+            pair.insert(pages,at:1)
+            pair.insert(NSAppleEventDescriptor(int32:Int32(selected)),at:2)
+            payload.insert(pair,at:index+1)
+        }
+        let source="""
+        on launchsets(groupsList)
+            set countDone to 0
+            tell application id "com.google.Chrome"
+                repeat with groupRef in groupsList
+                    set pagesList to item 1 of groupRef
+                    set chosen to item 2 of groupRef
+                    set targetWindow to make new window
+                    set URL of active tab of targetWindow to (item 1 of pagesList)
+                    if (count of pagesList) > 1 then
+                        repeat with pageNumber from 2 to (count of pagesList)
+                            set pageAddress to item pageNumber of pagesList
+                            make new tab at end of tabs of targetWindow with properties {URL:pageAddress}
+                        end repeat
+                    end if
+                    set active tab index of targetWindow to chosen
+                    set countDone to countDone + 1
+                end repeat
+                activate
+            end tell
+            return countDone
+        end launchsets
+        """
+        guard let script=NSAppleScript(source:source) else {call("tcLaunchDone",["Chrome 自动化初始化失败"]);return}
+        let event=NSAppleEventDescriptor(eventClass:AEEventClass(0x61736372),eventID:AEEventID(0x70736272),targetDescriptor:nil,returnID:AEReturnID(kAutoGenerateReturnID),transactionID:AETransactionID(kAnyTransactionID))
+        event.setParam(NSAppleEventDescriptor(string:"launchsets"),forKeyword:AEKeyword(0x736e616d))
+        let params=NSAppleEventDescriptor.list()
+        params.insert(payload,at:1)
+        event.setParam(params,forKeyword:AEKeyword(keyDirectObject))
+        var problem:NSDictionary?
+        let result=script.executeAppleEvent(event,error:&problem)
+        if let err=problem {
+            let code=(err["NSAppleScriptErrorNumber"] as? NSNumber)?.intValue ?? 0
+            call("tcLaunchDone",[code == -1743 ? "请在系统设置 → 隐私与安全性 → 自动化中允许时仓控制 Chrome" : "打开未完成（代码 \(code)），请检查已打开的窗口后再试"])
+        } else {
+            call("tcLaunchDone",["已打开 \(result.int32Value) 个 Chrome 窗口"])
+        }
+    }
+    func lifeFeed(_ d:[String:Any]) {
+        guard let key=d["key"] as? String else {return}
+        guard let raw=d["url"] as? String, raw.utf8.count<3000,
+              let url=URL(string:raw), url.scheme=="https", let host=url.host,
+              url.port==nil, url.user==nil, url.password==nil,
+              let path=URLComponents(url:url,resolvingAgainstBaseURL:false)?.percentEncodedPath,
+              ((host=="store-site-backend-static.ak.epicgames.com" && path=="/freeGamesPromotions") ||
+               (host=="store.steampowered.com" && ["/api/featuredcategories/","/api/appdetails"].contains(path)) ||
+               (host=="www.gamerpower.com" && path=="/api/giveaways") ||
+               (host=="www.bing.com" && path=="/news/search"))
+        else {call("tcLifeReply",[key,400,""]);return}
+        let config=URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies=false
+        config.httpCookieStorage=nil
+        config.urlCredentialStorage=nil
+        config.timeoutIntervalForRequest=12
+        config.timeoutIntervalForResource=15
+        let session=URLSession(configuration:config,delegate:FeedRedirectGuard(),delegateQueue:nil)
+        session.dataTask(with:url){data,response,_ in
+            let code=(response as? HTTPURLResponse)?.statusCode ?? 0
+            let body=data.flatMap{ $0.count<=3000000 ? String(data:$0,encoding:.utf8) : nil }
+            DispatchQueue.main.async {self.call("tcLifeReply",[key,body==nil ? 502 : code,body ?? ""])}
+            session.finishTasksAndInvalidate()
+        }.resume()
+    }
     func cloudHTTP(_ d:[String:Any]) {
         guard let key=d["key"] as? String, let raw=d["url"] as? String, let url=URL(string:raw), url.scheme=="https", let host=url.host, host.range(of:"^[a-z0-9]+\\.supabase\\.co$",options:.regularExpression) != nil, url.port==nil, url.user==nil, url.password==nil, let method=d["method"] as? String, ["GET","POST"].contains(method), ["/auth/v1/token","/rest/v1/tc_state","/rest/v1/rpc/tc_commit"].contains(url.path) else { if let key=d["key"] as? String {call("tcCloudResponse",[key,400,"{}"])};return }
         var req=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15);req.httpMethod=method

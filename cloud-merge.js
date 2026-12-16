@@ -36,18 +36,18 @@ function merge(base,local,remote,choices={}){
   // Each todo has its own identity; disjoint field edits (e.g. completion vs moving) merge independently.
   // Deletion is a reversible tombstone, not removal from the list. Truly competing changes use the existing conflict protection.
   function todoPick(b,l,r,path){if(eq(l,r)||eq(l,b)||eq(r,b)||!b||!l||!r)return pick(b,l,r,path);let item={};for(let k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){let v=(k==='updatedAt'||(k==='at'&&path.startsWith('tcLinks/')))?Math.max(b[k]||0,l[k]||0,r[k]||0):pick(b[k],l[k],r[k],path+'/'+k);if(v!==undefined)item[k]=v}return item}
-  for(let k of ['tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){delete bo[k];delete lo[k];delete ro[k]}
+  for(let k of ['tcSets','tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){delete bo[k];delete lo[k];delete ro[k]}
   out.settings=mapMerge(bo,lo,ro,'settings');if(bt!==undefined||lt!==undefined||rt!==undefined)out.settings.todos=Object.values(mapMerge(indexed(bt||[]),indexed(lt||[]),indexed(rt||[]),'待办',todoPick)).sort((a,b)=>a.id.localeCompare(b.id));out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',hint);
   if(Object.keys(br).length||Object.keys(lr).length||Object.keys(rr).length)out.settings.lastRoles=mapMerge(br,lr,rr,'lastRoles',hint);
   // Keep per-item changes independent and do not let a stale feed lock time sync.
-  for(let key of ['tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){
+  for(let key of ['tcSets','tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){
     if(![bs,ls,rs].some(v=>v[key]!==undefined))continue;
     let latest=(b,l,r,path)=>{
       if(eq(l,r)||eq(l,b)||eq(r,b))return pick(b,l,r,path);
       if(!l||!r)return undefined;
       return clone(l.at===r.at?(canonical(l)>canonical(r)?l:r):(l.at>r.at?l:r))
     };
-    let rows=Object.values(mapMerge(indexed(bs[key]||[]),indexed(ls[key]||[]),indexed(rs[key]||[]),key,key==='tcDigest'||key==='tcBriefs'?latest:todoPick));
+    let rows=Object.values(mapMerge(indexed(bs[key]||[]),indexed(ls[key]||[]),indexed(rs[key]||[]),key,key==='tcDigest'||key==='tcBriefs'?latest:key==='tcSets'?pick:todoPick));
     rows.sort((a,b)=>a.id.localeCompare(b.id));
     if(key==='tcBriefs')rows=rows.sort((a,b)=>b.at-a.at).slice(0,30);
     out.settings[key]=rows;
