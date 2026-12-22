@@ -4,6 +4,41 @@ const clone=x=>x===undefined?undefined:JSON.parse(JSON.stringify(x));
 const canonical=x=>x===undefined?'undefined':x===null||typeof x!=='object'?JSON.stringify(x):Array.isArray(x)?'['+x.map(canonical).join(',')+']':'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
 const eq=(a,b)=>canonical(a)===canonical(b);
 const clean=s=>{let x=clone(s);delete x._cloud;return x};
+function briefKey(x){
+ const u=new URL(x.url);
+ const steam=/^\/app\/(\d+)(?:\/|$)/i.exec(u.pathname);
+ if(u.hostname==='store.steampowered.com'&&steam)return 'steam:'+steam[1];
+ const epic=u.pathname.match(/\/p\/([^/]+)/i);
+ if(u.hostname==='store.epicgames.com'&&epic)return 'epic:'+epic[1].toLowerCase();
+ return u.origin+u.pathname.replace(/\/$/,'')+(u.hostname==='store.epicgames.com'?'':u.search)+(u.pathname.endsWith('/free-games')?'#'+x.title:'');
+}
+// Deletion increments a per-product generation. Only an import that has
+// observed that generation may restore it. No dependence on device clocks.
+function mergeBriefs(bs,ls,rs,out){
+ const gens=new Map();
+ for(const s of [bs,ls,rs])for(const x of s.tcBriefDeletes||[])gens.set(x.key,Math.max(x.gen,gens.get(x.key)||0));
+ if(gens.size)out.tcBriefDeletes=Array.from(gens,([key,gen])=>({key,gen})).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
+ const groups=new Map();
+ for(const s of [ls,rs])for(const x of s.tcBriefs||[]){
+  const k=briefKey(x);
+  if((x.gen||0)!==(gens.get(k)||0))continue;
+  if(!groups.has(k))groups.set(k,[]);
+  groups.get(k).push(x);
+ }
+ const rows=[];
+ for(const xs of groups.values()){
+  xs.sort((a,b)=>b.at-a.at||(canonical(a)<canonical(b)?-1:canonical(a)>canonical(b)?1:0));
+  const winner=clone(xs[0]);
+  const cn=xs.find(x=>/[\u3400-\u9fff]/.test(x.title));
+  if(cn)winner.title=cn.title;
+  const same=xs.filter(x=>x.summary===winner.summary&&x.end===winner.end);
+  const read=Math.max(...same.map(x=>x.readAt||0));
+  if(read)winner.readAt=read;
+  if(!winner.video){const v=same.find(x=>x.video);if(v){winner.video=v.video;winner.clip=v.clip}}
+  rows.push(winner);
+ }
+ out.tcBriefs=rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).slice(0,30);
+}
 function merge(base,local,remote,choices={}){
   const conflicts=[],recoveries=[];
   function pick(b,l,r,path){if(eq(l,r))return clone(l);if(eq(l,b))return clone(r);if(eq(r,b))return clone(l);if(choices[path]==='local')return clone(l);if(choices[path]==='remote')return clone(r);conflicts.push(path);return clone(l)}
@@ -36,20 +71,21 @@ function merge(base,local,remote,choices={}){
   // Each todo has its own identity; disjoint field edits (e.g. completion vs moving) merge independently.
   // Deletion is a reversible tombstone, not removal from the list. Truly competing changes use the existing conflict protection.
   function todoPick(b,l,r,path){if(eq(l,r)||eq(l,b)||eq(r,b)||!b||!l||!r)return pick(b,l,r,path);let item={};for(let k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){let v=(k==='updatedAt'||(k==='at'&&path.startsWith('tcLinks/')))?Math.max(b[k]||0,l[k]||0,r[k]||0):pick(b[k],l[k],r[k],path+'/'+k);if(v!==undefined)item[k]=v}return item}
-  for(let k of ['tcSets','tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){delete bo[k];delete lo[k];delete ro[k]}
+  for(let k of ['tcSets','tcLinks','tcTags','tcTopics','tcBriefs','tcBriefDeletes','tcDigest']){delete bo[k];delete lo[k];delete ro[k]}
   out.settings=mapMerge(bo,lo,ro,'settings');if(bt!==undefined||lt!==undefined||rt!==undefined)out.settings.todos=Object.values(mapMerge(indexed(bt||[]),indexed(lt||[]),indexed(rt||[]),'待办',todoPick)).sort((a,b)=>a.id.localeCompare(b.id));out.settings.lastNotes=mapMerge(b,l,r,'lastNotes',hint);
   if(Object.keys(br).length||Object.keys(lr).length||Object.keys(rr).length)out.settings.lastRoles=mapMerge(br,lr,rr,'lastRoles',hint);
   // Keep per-item changes independent and do not let a stale feed lock time sync.
-  for(let key of ['tcSets','tcLinks','tcTags','tcTopics','tcBriefs','tcDigest']){
+  if([bs,ls,rs].some(s=>s.tcBriefs||s.tcBriefDeletes))mergeBriefs(bs,ls,rs,out.settings);
+  for(let key of ['tcSets','tcLinks','tcTags','tcTopics','tcDigest']){
     if(![bs,ls,rs].some(v=>v[key]!==undefined))continue;
     let latest=(b,l,r,path)=>{
       if(eq(l,r)||eq(l,b)||eq(r,b))return pick(b,l,r,path);
       if(!l||!r)return undefined;
       return clone(l.at===r.at?(canonical(l)>canonical(r)?l:r):(l.at>r.at?l:r))
     };
-    let rows=Object.values(mapMerge(indexed(bs[key]||[]),indexed(ls[key]||[]),indexed(rs[key]||[]),key,key==='tcDigest'||key==='tcBriefs'?latest:key==='tcSets'?pick:todoPick));
+    let rows=Object.values(mapMerge(indexed(bs[key]||[]),indexed(ls[key]||[]),indexed(rs[key]||[]),key,key==='tcDigest'?latest:key==='tcSets'?pick:todoPick));
     rows.sort((a,b)=>a.id.localeCompare(b.id));
-    if(key==='tcBriefs')rows=rows.sort((a,b)=>b.at-a.at).slice(0,30);
+
     out.settings[key]=rows;
   }
   const labels=new Set((out.settings.tcTags||[]).map(t=>t.id));
@@ -66,5 +102,5 @@ function merge(base,local,remote,choices={}){
   let active=new Set(out.records.map(r=>r.id)),removed=new Set(),discarded=new Set();for(let t of out.trash||[]){let sessions=new Set();for(let r of t.records||[]){if(active.has(r.id)||removed.has(r.id))conflicts.push('回收站/记录重复/'+r.id);removed.add(r.id);if(t.kind==='discard'&&r.session)sessions.add(r.session)}for(let session of sessions){if(discarded.has(session)||out.timers.some(x=>x.id===session)||out.records.some(x=>x.session===session))conflicts.push('回收站/任务冲突/'+session);discarded.add(session)}}
   return {state:out,conflicts:[...new Set(conflicts)]};
 }
-root.TCCloudMerge={clone,eq,clean,merge};if(typeof module!=='undefined')module.exports=root.TCCloudMerge;
+root.TCCloudMerge={clone,eq,clean,merge,briefKey,mergeBriefs};if(typeof module!=='undefined')module.exports=root.TCCloudMerge;
 })(globalThis);

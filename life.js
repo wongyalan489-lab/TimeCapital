@@ -15,7 +15,8 @@ function valid(s={}){
  list('tcSets',x=>name(x.name,48)&&text(x.icon,12)&&typeof x.work==='boolean'&&Number.isFinite(x.created)&&uniq(x.urls)&&x.urls.length&&x.urls.every(u=>!!http(u))&&x.urls.includes(x.active))&&
  list('tcTags',x=>name(x.name,32))&&list('tcLinks',x=>name(x.name,100)&&(!x.logo||!!http(x.logo))&&!!http(x.url)&&text(x.note,280)&&uniq(x.tags)&&x.tags.every(safeId)&&typeof x.pin==='boolean')&&
  list('tcTopics',x=>name(x.name,40)&&name(x.query,100)&&typeof x.enabled==='boolean')&&
- list('tcBriefs',x=>['Steam','Epic'].includes(x.platform)&&storeURL(x.platform,x.url)&&name(x.title,140)&&text(x.summary,500)&&Number.isFinite(x.end)&&Number.isFinite(x.at)&&(!x.video||!!http(x.video))&&text(x.clip,60))&&
+ (s?.tcBriefDeletes===undefined||(Array.isArray(s.tcBriefDeletes)&&uniq(s.tcBriefDeletes.map(x=>x?.key))&&s.tcBriefDeletes.every(x=>x&&name(x.key,8192)&&Number.isSafeInteger(x.gen)&&x.gen>0)))&&
+ list('tcBriefs',x=>(x.gen===undefined||Number.isSafeInteger(x.gen)&&x.gen>=0)&&(x.readAt===undefined||Number.isFinite(x.readAt))&&['Steam','Epic'].includes(x.platform)&&storeURL(x.platform,x.url)&&name(x.title,140)&&text(x.summary,500)&&Number.isFinite(x.end)&&Number.isFinite(x.at)&&(!x.video||!!http(x.video))&&text(x.clip,60))&&
  list('tcDigest',x=>Number.isFinite(x.at)&&Array.isArray(x.cards)&&x.cards.length<=10&&x.cards.every(goodCard));
 }
 function commit(delta){
@@ -197,7 +198,7 @@ const sig=x=>{
 function stamp(s){let a=cache[s.id],b=item('tcDigest',s.id);if(a?.query!==(s.query||''))a=null;if(b?.query!==(s.query||''))b=null;return (a?.at||0)>=(b?.at||0)?a:b}
 function cards(){return collect()}
 function badge(){
- let n=cards().filter(x=>followed(x)&&!seen[sig(x)]).length,b=$('newsBadge');if(b){b.textContent=n||'';b.hidden=!n}
+ let n=cards().filter(x=>followed(x)&&!isRead(x)).length,b=$('newsBadge');if(b){b.textContent=n||'';b.hidden=!n}
 }
 function redraw(){
  badge();if(tab==='时事资讯'&&!modal)render()
@@ -242,7 +243,7 @@ async function refresh(manual=false){
    next=next.filter(x=>{let bytes=new TextEncoder().encode(JSON.stringify(x)).length;if(size+bytes>24576)return false;size+=bytes;return true});
    if(!TCCloudMerge.eq(next,all('tcDigest')))commit({tcDigest:next});
   }
-  let added=cards().filter(x=>followed(x)&&!seen[sig(x)]&&!previous.has(sig(x)));
+  let added=cards().filter(x=>followed(x)&&!isRead(x)&&!previous.has(sig(x)));
   if(added.length)toast('时事资讯 · '+added.length+' 条新内容，含「'+added[0].title+'」');
   else if(manual&&!errors.length)toast('已检查，没有新内容');
  }finally{running=false;redraw()}
@@ -262,10 +263,11 @@ function editTopic(key){
  }));
 }
 function briefs(){
- form('导入简报','<small>粘贴 ChatGPT 提醒末尾的 JSON 数组。仅接受 Steam 和 Epic 官方商店链接。保留最近 30 条简报，随备份和同步保存。</small><textarea required name="json" rows="8" maxlength="50000" aria-label="简报 JSON" placeholder="在这里粘贴 JSON 数组"></textarea>',d=>{
+ form('导入简报','<small>粘贴 ChatGPT 提醒末尾的 JSON 数组。仅接受 Steam 和 Epic 官方商店链接。保留最近 30 条。各端登录同一同步账号后，只需导入一次。已读和移除操作也会同步。</small><textarea required name="json" rows="8" maxlength="50000" aria-label="简报 JSON" placeholder="在这里粘贴 JSON 数组"></textarea>',d=>{
   let rows;try{rows=JSON.parse(d.get('json').trim().replace(/^`{3}(json)?/i,'').replace(/`{3}$/,''))}catch{return '请只复制完整的 JSON 数组，包括两侧方括号。'}
   if(!Array.isArray(rows)||!rows.length||rows.length>30)return '每次请导入 1–30 条';
-  let next=all('tcBriefs').slice(),i=0;
+  let compact={};TCCloudMerge.mergeBriefs({},S.settings||{},{},compact);
+  let next=compact.tcBriefs,i=0;
   for(let x of rows){
    ++i;if(!x||!['Steam','Epic'].includes(x.platform)||!storeURL(x.platform,x.url)||!name(x.title,140)||!text(x.summary||'',500))return '第 '+i+' 条的平台、标题、简介或商店链接无效';
    let end=x.end?Date.parse(x.end):0;
@@ -273,6 +275,11 @@ function briefs(){
    if(x.video&&(!http(x.video)||!/^https:\/\//i.test(x.video))||!text(x.clip||'',60))return '第 '+i+' 条视频链接或时间段无效';
    let old=next.find(y=>identity(y)===identity(x));
    let entry={id:old?.id||id(),title:old&&/[一-龥]/.test(old.title)&&!/[一-龥]/.test(x.title)?old.title:x.title,platform:x.platform,summary:x.summary||'',url:x.url,end,video:x.video||'',clip:x.clip||'',at:Date.now()};
+   entry.gen=all('tcBriefDeletes').find(d=>d.key===identity(entry))?.gen||0;
+   if(old&&entry.summary===old.summary&&entry.end===old.end){
+    if(old.readAt)entry.readAt=old.readAt;
+    if(!entry.video&&old.video){entry.video=old.video;entry.clip=old.clip}
+   }
    next=[entry,...next.filter(y=>y.id!==entry.id)];
   }
   if(!commit({tcBriefs:next.slice(0,30)}))return '请检查简报格式';
@@ -280,20 +287,31 @@ function briefs(){
  },null,'导入')
 }
 function choose(k){topic=k;unread=false;render()}
+function isRead(x){return x.src==='brief'?!!x.readAt:!!seen[sig(x)]}
+function markRead(rows){
+ const at=Date.now(),keys=new Set();
+ for(const x of rows){if(x.src==='brief')keys.add(identity(x));else seen[sig(x)]=at}
+ if(keys.size&&all('tcBriefs').some(x=>keys.has(identity(x))&&!x.readAt))
+  commit({tcBriefs:all('tcBriefs').map(x=>keys.has(identity(x))&&!x.readAt?{...x,readAt:at}:x)});
+}
 function readAll(){
- for(let x of cards())if(!topic||x.sources.includes(topic))seen[sig(x)]=Date.now();
+ markRead(cards().filter(x=>!topic||x.sources.includes(topic)));
  putCache();redraw()
 }
 function auto(){
  prefs.auto=prefs.auto===false;putCache();redraw();
  if(prefs.auto){lastTry=0;refresh()}
 }
-function removeBrief(k){if(confirm('移除这条简报？')){commit({tcBriefs:without('tcBriefs',k)});redraw()}}
+function removeBrief(k){
+ const row=item('tcBriefs',k);if(!row||!confirm('移除这条简报？同步后其他设备也会移除。'))return;
+ const key=identity(row),ds=all('tcBriefDeletes'),gen=(ds.find(d=>d.key===key)?.gen||0)+1;
+ commit({tcBriefs:all('tcBriefs').filter(x=>identity(x)!==key),tcBriefDeletes:[...ds.filter(d=>d.key!==key),{key,gen}]});redraw()
+}
 const date=n=>!Number.isFinite(new Date(n).getTime())?'未知':new Date(n).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 function card(x,i){
  let game=!!feeds[x.src]||x.src==='brief',word=encodeURIComponent(x.title+' 实机玩法 无解说'),video=http(x.video);
  return `<article class="panel story" data-story="${i}">
- <div class="row spread"><small>${seen[sig(x)]?'':'<i class="fresh"></i>'}${esc(x.label)}${x.checked?' · '+date(x.checked)+' 更新':''}</small>${x.end?'<span class="'+(x.end-Date.now()<24*hour?'gold':'muted')+'">'+date(x.end)+' 截止</span>':''}</div>
+ <div class="row spread"><small>${isRead(x)?'':'<i class="fresh"></i>'}${esc(x.label)}${x.checked?' · '+date(x.checked)+' 更新':''}</small>${x.end?'<span class="'+(x.end-Date.now()<24*hour?'gold':'muted')+'">'+date(x.end)+' 截止</span>':''}</div>
  <h3>${open(x.url,esc(x.title)+' '+arrow)}</h3>
  <div class="muted">${esc(x.summary)}${!game?' · '+date(x.at):''}</div>
  <div class="row actions">${open(x.url,x.src==='free'||!game?'查看来源':'前往商店','direct')}
@@ -306,8 +324,8 @@ let displayed=[];
 function news(){
  let list=sources(),allRows=cards(),custom=item('tcTopics',topic);
  if(topic&&!custom&&topic!=='brief'&&!list.some(s=>s.id===topic))topic='brief';
- let src=list.find(s=>s.id===topic),group=allRows.filter(x=>!topic||x.sources.includes(topic)),n=group.filter(x=>!seen[sig(x)]).length;
- displayed=group.filter(x=>!unread||!seen[sig(x)]);
+ let src=list.find(s=>s.id===topic),group=allRows.filter(x=>!topic||x.sources.includes(topic)),n=group.filter(x=>!isRead(x)).length;
+ displayed=group.filter(x=>!unread||!isRead(x));
  let failed=errors.filter(x=>!topic||x.id===topic).map(x=>x.name);
  let last=Math.max(0,...list.filter(s=>!topic||topic===s.id).map(s=>stamp(s)?.at||0));
  return `<section class="life"><div class="row spread lifetop"><h2>时事资讯</h2><div class="row"><button onclick="Life.manageFeeds()">来源设置</button><button onclick="Life.briefs()">导入简报</button><button onclick="Life.editTopic()">＋ 专题</button><button class="primary" ${running?'disabled':''} onclick="Life.refresh(true)">${running?'更新中…':'刷新'}</button></div></div>
@@ -328,7 +346,7 @@ document.addEventListener('click',e=>{
  let url=http(a.getAttribute('href'));if(!url){e.preventDefault();return}
  let row=a.closest('[data-story]'),x=row&&displayed[+row.dataset.story];
  if(isNative){e.preventDefault();native('lifeOpen',{url})}
- if(x){seen[sig(x)]=Date.now();putCache();setTimeout(redraw,0)}
+ if(x){markRead([x]);putCache();setTimeout(redraw,0)}
 });
 // Window collections are snapshots of URLs, so editing a bookmark cannot silently change a launch.
 let draft=[],activeURL='',drag=null,blockClick=0;
@@ -517,14 +535,7 @@ function iconLoaded(el){let x=item('tcLinks',el.dataset.link);if(x&&!x.logo&&ico
  remembered.set(el.dataset.link,el.getAttribute('src'));el.hidden=false;el.previousElementSibling.hidden=true}
 const chinese={261550:'骑马与砍杀2：霸主',361420:'异星探险家',1318690:'异形工厂',990630:'最后的篝火',448510:'胡闹厨房',728880:'胡闹厨房2',413150:'星露谷物语',292030:'巫师3：狂猎',1091500:'赛博朋克2077',1245620:'艾尔登法环',1086940:'博德之门3',105600:'泰拉瑞亚',1145360:'哈迪斯',367520:'空洞骑士',431960:'壁纸引擎',427520:'异星工厂',1426210:'双人成行',250900:'以撒的结合：重生',646570:'杀戮尖塔',2358720:'黑神话：悟空',1623730:'幻兽帕鲁',1794680:'吸血鬼幸存者',242760:'森林',275850:'无人深空'};
 function steamID(url){return /^https?:\/\/store\.steampowered\.com\/app\/(\d+)(?:[/?#]|$)/i.exec(url)?.[1]}
-function identity(x){
- let app=steamID(x.url);if(app)return 'steam:'+app;
- let u=new URL(x.url);
- if(u.hostname==='store.epicgames.com'){
-  let product=u.pathname.match(/\/p\/([^/]+)/i);if(product)return 'epic:'+product[1].toLowerCase()
- }
- return u.origin+u.pathname.replace(/\/$/,'')+(u.hostname==='store.epicgames.com'?'':u.search)+(u.pathname.endsWith('/free-games')?'#'+x.title:'')
-}
+function identity(x){return TCCloudMerge.briefKey(x)}
 const langCache=new Map();
 function localTitle(x){
  let app=steamID(x.url);return /[\u3400-\u9fff]/.test(x.title)?x.title:chinese[app]||langCache.get(app)||x.title
@@ -572,7 +583,13 @@ function collect(){
 function resetNews(){topic='brief';unread=false}
 
 function boot(){
- getCache();badge();
+ getCache();
+ if(all('tcBriefs').length){
+  const rows=all('tcBriefs').map(x=>{const prev=seen[sig({...x,src:'brief'})];return !x.readAt&&!x.gen&&prev?{...x,readAt:prev}:x});
+  const compact={};TCCloudMerge.mergeBriefs({},{...S.settings,tcBriefs:rows},{},compact);
+  if(!TCCloudMerge.eq(compact.tcBriefs,all('tcBriefs')))commit(compact);
+ }
+ badge();
  setTimeout(()=>refresh(),1000);
  setInterval(()=>{if(ready&&!document.hidden){refresh();if(tab==='时事资讯'&&!modal&&!document.querySelector('.life details[open]'))redraw();else badge()}},60000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
